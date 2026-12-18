@@ -476,6 +476,8 @@ public class ClientCnxn {
 
             // materialize the watchers based on the event
             // 用WatcherSetEventPair封装watchers和watchedEvent
+            // 收到节点通知时，SendThread 在入队前就从对应的表中取走这条路径的监听。
+            // 即使 EventThread 还没执行回调，之后在同一路径新登记的监听也不会收到这个旧事件。
             WatcherSetEventPair pair = new WatcherSetEventPair(
                     watcher.materialize(event.getState(), event.getType(),
                             event.getPath()),
@@ -533,6 +535,8 @@ public class ClientCnxn {
               if (event instanceof WatcherSetEventPair) {
                   // each watcher will process the event
                   WatcherSetEventPair pair = (WatcherSetEventPair) event;
+                  // 同一客户端的 Watcher 和异步请求回调共用这个事件线程。
+                  // 某个 process 长时间阻塞，队列里后续的回调也得等。
                   for (Watcher watcher : pair.watchers) {
                       try {
                           // 每个watch一次处理event，调用具体的实现类了
@@ -651,6 +655,8 @@ public class ClientCnxn {
     }
 
     private void finishPacket(Packet p) {
+        // 先按返回码决定是否登记，再唤醒同步调用方或把异步响应入队。
+        // 若下一帧就是节点通知，SendThread 此时已经能查到刚登记的 Watcher。
         if (p.watchRegistration != null) {
             p.watchRegistration.register(p.replyHeader.getErr());
         }
@@ -775,6 +781,8 @@ public class ClientCnxn {
             }
             if (replyHdr.getXid() == -1) { // watch事件通知
                 // -1 means notification
+                // 通知由服务端主动发送，不占用 pendingQueue 中的请求。
+                // 这里分发完就返回，队首的 Packet 还要等自己的响应。
                 if (LOG.isDebugEnabled()) {
                     LOG.debug("Got notification sessionid:0x"
                         + Long.toHexString(sessionId));
@@ -783,6 +791,8 @@ public class ClientCnxn {
                 event.deserialize(bbia, "response");
 
                 // convert from a server path to a client path
+                // 例如连接串指定了 /app，客户端以 /foo 为键保存回调，服务端却监听 /app/foo。
+                // 入队前要去掉 /app，ZKWatchManager.materialize 才能按原来的键取出 Watcher。
                 if (chrootPath != null) {
                     String serverPath = event.getPath();
                     if(serverPath.compareTo(chrootPath)==0)
@@ -915,6 +925,8 @@ public class ClientCnxn {
                         Iterator<String> dataWatchesIter = prependChroot(dataWatches).iterator();
                         Iterator<String> existWatchesIter = prependChroot(existWatches).iterator();
                         Iterator<String> childWatchesIter = prependChroot(childWatches).iterator();
+                        // 各批 SetWatches 都带上同一份 lastZxid。服务端在 DataTree.setWatches
+                        // 中据此检查断连期间的变化，并把仍需等待的路径登记到新连接上。
                         long setWatchesLastZxid = lastZxid;
 
                         while (dataWatchesIter.hasNext()

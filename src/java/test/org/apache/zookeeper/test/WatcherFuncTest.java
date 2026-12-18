@@ -294,6 +294,8 @@ public class WatcherFuncTest extends ClientBase {
         e2.clear();
 
         // default not registered
+        // 上一轮创建 /foo 已消费默认 Watcher 的监听。这次只传 w1，
+        // 所以下面的 setData 只通知 w1，lsnr_dwatch 的期望列表为空。
         Assert.assertNotNull(lsnr.exists("/foo", w1));
 
         Assert.assertNotNull(lsnr.exists("/foo/bar", w2));
@@ -349,6 +351,8 @@ public class WatcherFuncTest extends ClientBase {
 
         List<EventType> e2 = new ArrayList<EventType>();
 
+        // 对照 testExistsSyncWObj，两次读取都遇到 NONODE，但 getData 失败不会登记监听。
+        // 下面创建节点并成功读取后，w1 等到的第一个事件才是 NodeDataChanged。
         try {
             lsnr.getData("/foo", w1, null);
             Assert.fail();

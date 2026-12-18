@@ -432,6 +432,8 @@ public class DataTree {
             updateBytes(lastPrefix, data == null ? 0 : data.length);
         }
         // 在这里触发监听机制的
+        // 例如创建 /foo/bar，监听 /foo/bar 是否存在的客户端收到 NodeCreated，
+        // 监听 /foo 子节点列表的客户端收到 NodeChildrenChanged，后者的事件路径是 /foo。
         dataWatches.triggerWatch(path, Event.EventType.NodeCreated);
         childWatches.triggerWatch(parentName.equals("") ? "/" : parentName,
                 Event.EventType.NodeChildrenChanged);
@@ -508,6 +510,9 @@ public class DataTree {
                 EventType.NodeDeleted);
 
         // 发布 节点删除、子节点改变 事件
+        // 同一连接可能既监听该节点的数据，又监听它的子节点列表。第二次触发时
+        // 仍要清掉子节点监听，但对 processed 中的连接无需再发 NodeDeleted。
+        // 父节点的子节点列表变化是另一个事件，仍需单独通知。
         childWatches.triggerWatch(path, EventType.NodeDeleted, processed);
         childWatches.triggerWatch(parentName.equals("") ? "/" : parentName,
                 EventType.NodeChildrenChanged);
@@ -578,6 +583,8 @@ public class DataTree {
             throws KeeperException.NoNodeException {
         Stat stat = new Stat();
         DataNode n = nodes.get(path);
+        // exists 监听的是路径，节点还不存在也能登记，所以 addWatch 在抛异常之前。
+        // 对照上面的 getData，找不到节点时它直接抛异常，不会留下新的监听。
         if (watcher != null) {
             dataWatches.addWatch(path, watcher);
         }
@@ -1171,6 +1178,8 @@ public class DataTree {
     public void setWatches(long relativeZxid, List<String> dataWatches,
             List<String> existWatches, List<String> childWatches,
             Watcher watcher) {
+        // 恢复同一会话时，按节点当前状态决定立即通知还是重新登记。
+        // 数据看最近一次修改的 mzxid，子节点列表看最近一次增删的 pzxid。
         for (String path : dataWatches) {
             DataNode node = getNode(path);
             if (node == null) {
@@ -1183,6 +1192,8 @@ public class DataTree {
                 this.dataWatches.addWatch(path, watcher);
             }
         }
+        // exists 当初没查到节点。若它在断连期间先创建又删除，此刻仍查不到，
+        // 这里只能重新登记，客户端会错过这次短暂的创建。
         for (String path : existWatches) {
             DataNode node = getNode(path);
             if (node != null) {

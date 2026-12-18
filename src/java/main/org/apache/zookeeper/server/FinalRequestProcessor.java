@@ -272,6 +272,8 @@ public class FinalRequestProcessor implements RequestProcessor {
                 if (path.indexOf('\0') != -1) {
                     throw new KeeperException.BadArgumentsException();
                 }
+                // ServerCnxn 自己实现了 Watcher。登记这条连接后，节点变化时就能
+                // 通过它把事件发回客户端，由客户端按路径找到应用的回调对象。
                 Stat stat = zks.getZKDatabase().statNode(path, existsRequest
                         .getWatch() ? cnxn : null);
                 rsp = new ExistsResponse(stat);

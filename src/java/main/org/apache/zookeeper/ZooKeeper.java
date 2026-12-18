@@ -160,6 +160,8 @@ public class ZooKeeper {
 
             switch (type) {
             case None:
+                // 连接状态变化没有对应的节点路径。默认情况下，断连会通知各个 Watcher，
+                // 同时保留三张表，供 SendThread.primeConnection 重连时使用。
                 result.add(defaultWatcher);
                 boolean clear = ClientCnxn.getDisableAutoResetWatch() &&
                         state != Watcher.Event.KeeperState.SyncConnected;
@@ -208,6 +210,8 @@ public class ZooKeeper {
                 }
                 break;
             case NodeDeleted:
+                // 节点删除会同时触发对它的数据和子节点列表的监听。服务端只需发来一条
+                // 删除通知，这里把两类回调放进同一个 Set，同一个 Watcher 只执行一次。
                 synchronized (dataWatches) {
                     addTo(dataWatches.remove(clientPath), result);
                 }
@@ -262,6 +266,8 @@ public class ZooKeeper {
                         watchers = new HashSet<Watcher>();
                         watches.put(clientPath, watchers);
                     }
+                    // 见 WatcherFuncTest.testExistsSyncWObj。同一个 w3 在 /foo/bar 上登记
+                    // 两次只会回调一次，另一个 w4 也能收到同一条创建通知。
                     watchers.add(watcher);
                 }
             }
@@ -287,6 +293,8 @@ public class ZooKeeper {
 
         @Override
         protected Map<String, Set<Watcher>> getWatches(int rc) {
+            // exists 查到节点时和 getData 共用 dataWatches，等数据变化或删除。
+            // 查不到时保存在 existWatches，重连时要单独判断节点是否已经创建。
             return rc == 0 ?  watchManager.dataWatches : watchManager.existWatches;
         }
 
@@ -1111,6 +1119,9 @@ public class ZooKeeper {
         ReplyHeader r = cnxn.submitRequest(h, request, response, wcb);
         if (r.getErr() != 0) {
             if (r.getErr() == KeeperException.Code.NONODE.intValue()) {
+                // 例如 exists("/foo", w) 返回 null，仍能等到 /foo 的创建通知。
+                // 服务端在 DataTree.statNode 中先登记路径。客户端收到 NONODE 时，
+                // ClientCnxn.finishPacket 仍会通过 ExistsWatchRegistration 登记 w。
                 return null;
             }
             throw KeeperException.create(KeeperException.Code.get(r.getErr()),
@@ -1230,6 +1241,8 @@ public class ZooKeeper {
           * 为什么wcb回传给服务端？
           *
           */
+        // wcb 留在客户端的 Packet 中。Packet.createBB 序列化的 GetDataRequest
+        // 只含路径和 watch 标志。收到成功响应后，ClientCnxn.finishPacket 才用 wcb 登记回调。
         ReplyHeader r = cnxn.submitRequest(h, request, response, wcb);
         if (r.getErr() != 0) {
             throw KeeperException.create(KeeperException.Code.get(r.getErr()),

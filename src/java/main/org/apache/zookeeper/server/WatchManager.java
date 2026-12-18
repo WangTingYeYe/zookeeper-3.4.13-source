@@ -53,6 +53,8 @@ public class WatchManager {
     }
 
     public synchronized void addWatch(String path, Watcher watcher) {
+        // 同一份监听按两个方向索引。节点变化时按路径找连接，连接关闭时
+        // removeWatcher 按连接找路径，不必扫描整张 watchTable。
         HashSet<Watcher> list = watchTable.get(path);
         if (list == null) {
             // don't waste memory if there are few watches on a node
@@ -97,6 +99,8 @@ public class WatchManager {
                 KeeperState.SyncConnected, path);
         HashSet<Watcher> watchers;
         synchronized (this) {
+            // 监听只触发一次，关键在于 remove。取走当前集合后，同一路径上
+            // 后续的登记会进入新集合，留给下一次变化。
             watchers = watchTable.remove(path);
             if (watchers == null || watchers.isEmpty()) {
                 if (LOG.isTraceEnabled()) {
@@ -113,6 +117,7 @@ public class WatchManager {
                 }
             }
         }
+        // 先释放 WatchManager 的锁，再逐个通知，避免发送期间挡住其他路径的登记。
         for (Watcher w : watchers) {
             if (supress != null && supress.contains(w)) {
                 continue;

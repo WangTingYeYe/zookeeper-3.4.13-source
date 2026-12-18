@@ -1158,6 +1158,8 @@ public class NIOServerCnxn extends ServerCnxn {
      */
     @Override
     synchronized public void process(WatchedEvent event) {
+        // WatchManager 触发监听后走到这里。xid = -1 让客户端 SendThread.readResponse
+        // 识别出主动通知。事件只带类型、状态和路径，应用想拿到新数据还要再读一次。
         ReplyHeader h = new ReplyHeader(-1, -1L, 0);
         if (LOG.isTraceEnabled()) {
             ZooTrace.logTraceMessage(LOG, ZooTrace.EVENT_DELIVERY_TRACE_MASK,
